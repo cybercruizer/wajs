@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>WhatsApp Manager - Dashboard</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+  <style>
+    .qr-modal img { max-width: 100%; }
+    .device-card { margin-bottom: 1rem; }
+    .status-badge { font-size: 0.85rem; }
+  </style>
+</head>
+<body>
+  <nav class="navbar navbar-dark bg-dark">
+    <div class="container-fluid">
+      <span class="navbar-brand">WhatsApp Manager</span>
+      <button class="btn btn-outline-light btn-sm" onclick="logout()">Logout</button>
+    </div>
+  </nav>
+
+  <div class="container mt-4">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+      <h4>Devices</h4>
+      <button class="btn btn-primary" onclick="addDevice()">Add Device</button>
+    </div>
+
+    <div id="devicesList"></div>
+  </div>
+
+  <!-- QR Code Modal -->
+  <div class="modal fade" id="qrModal" tabindex="-1">
+    <div class="modal-dialog">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title">Scan QR Code</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body text-center">
+          <div id="qrContent"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Config Modal -->
+  <div class="modal fade" id="configModal" tabindex="-1">
+    <div class="modal-dialog">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title">Device Configuration</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">
+          <form id="configForm">
+            <input type="hidden" id="configDeviceId">
+            
+            <div class="form-check mb-3">
+              <input class="form-check-input" type="checkbox" id="autoReply">
+              <label class="form-check-label" for="autoReply">Enable Auto Reply</label>
+            </div>
+            
+            <div class="form-check mb-3">
+              <input class="form-check-input" type="checkbox" id="replyPersonal">
+              <label class="form-check-label" for="replyPersonal">Reply to Personal Chats</label>
+            </div>
+            
+            <div class="form-check mb-3">
+              <input class="form-check-input" type="checkbox" id="replyGroup">
+              <label class="form-check-label" for="replyGroup">Reply to Group Chats</label>
+            </div>
+            
+            <div class="form-check mb-3">
+              <input class="form-check-input" type="checkbox" id="typing">
+              <label class="form-check-label" for="typing">Show Typing Indicator</label>
+            </div>
+            
+            <div class="mb-3">
+              <label class="form-label">Webhook URL (optional)</label>
+              <input type="url" class="form-control" id="webhook" placeholder="https://your-webhook.com/endpoint">
+            </div>
+            
+            <div class="mb-3">
+              <label class="form-label">Reply Message</label>
+              <textarea class="form-control" id="replyMessage" rows="3"></textarea>
+            </div>
+            
+            <button type="submit" class="btn btn-primary">Save Configuration</button>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Stats Modal -->
+  <div class="modal fade" id="statsModal" tabindex="-1">
+    <div class="modal-dialog">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title">Message Statistics</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">
+          <div id="statsContent"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+  <script>
+    let qrModal, configModal, statsModal;
+
+    async function checkAuth() {
+      const res = await fetch('/api/check-auth');
+      const data = await res.json();
+      if (!data.loggedIn) {
+        window.location.href = '/';
+      }
+    }
+
+    async function loadDevices() {
+      const res = await fetch('/api/devices');
+      const devices = await res.json();
+      
+      const html = devices.map(device => `
+        <div class="card device-card">
+          <div class="card-body">
+            <div class="d-flex justify-content-between align-items-start">
+              <div>
+                <h5 class="card-title">Device: ${device.id}</h5>
+                <p class="mb-1">
+                  <span class="badge ${device.status === 'connected' ? 'bg-success' : 'bg-warning'} status-badge">
+                    ${device.status}
+                  </span>
+                </p>
+                ${device.phone !== 'N/A' ? `<p class="mb-1"><small>Phone: ${device.phone}</small></p>` : ''}
+                <p class="mb-1"><small>Auto Reply: ${device.autoReply ? '✓' : '✗'} | Personal: ${device.replyPersonal ? '✓' : '✗'} | Group: ${device.replyGroup ? '✓' : '✗'}</small></p>
+              </div>
+              <div>
+                ${device.status === 'disconnected' ? 
+                  `<button class="btn btn-sm btn-info me-1" onclick="showQR('${device.id}')">QR</button>` : ''}
+                <button class="btn btn-sm btn-secondary me-1" onclick="showStats('${device.id}')">Stats</button>
+                <button class="btn btn-sm btn-primary me-1" onclick="configDevice('${device.id}')">Config</button>
+                <button class="btn btn-sm btn-danger" onclick="deleteDevice('${device.id}')">Delete</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      `).join('');
+      
+      document.getElementById('devicesList').innerHTML = html || '<p class="text-muted">No devices added yet.</p>';
+    }
+
+    async function addDevice() {
+      const res = await fetch('/api/devices', { method: 'POST' });
+      const data = await res.json();
+      
+      if (data.success) {
+        await loadDevices();
+        showQR(data.deviceId);
+      }
+    }
+
+    async function showQR(deviceId) {
+      const modal = document.getElementById('qrModal');
+      qrModal = new bootstrap.Modal(modal);
+      const content = document.getElementById('qrContent');
+      
+      content.innerHTML = '<div class="spinner-border"></div><p>Loading QR Code...</p>';
+      qrModal.show();
+      
+      const checkQR = async () => {
+        const res = await fetch(`/api/devices/${deviceId}/qr`);
+        const data = await res.json();
+        
+        if (data.qrCode) {
+          content.innerHTML = `<img src="${data.qrCode}" alt="QR Code">`;
+          setTimeout(checkQR, 3000);
+        } else if (data.connected) {
+          content.innerHTML = `<div class="alert alert-success">Connected! Phone: ${data.phone}</div>`;
+          setTimeout(() => {
+            qrModal.hide();
+            loadDevices();
+          }, 2000);
+        } else {
+          setTimeout(checkQR, 2000);
+        }
+      };
+      
+      checkQR();
+    }
+
+    async function showStats(deviceId) {
+      const res = await fetch(`/api/devices/${deviceId}/stats`);
+      const stats = await res.json();
+      
+      const html = `
+        <div class="row">
+          <div class="col-6 mb-3">
+            <div class="card bg-primary text-white">
+              <div class="card-body text-center">
+                <h3>${stats.total || 0}</h3>
+                <small>Total Messages</small>
+              </div>
+            </div>
+          </div>
+          <div class="col-6 mb-3">
+            <div class="card bg-success text-white">
+              <div class="card-body text-center">
+                <h3>${stats.personal || 0}</h3>
+                <small>Personal</small>
+              </div>
+            </div>
+          </div>
+          <div class="col-6 mb-3">
+            <div class="card bg-info text-white">
+              <div class="card-body text-center">
+                <h3>${stats.groups || 0}</h3>
+                <small>Groups</small>
+              </div>
+            </div>
+          </div>
+          <div class="col-6 mb-3">
+            <div class="card bg-warning text-white">
+              <div class="card-body text-center">
+                <h3>${stats.unique_senders || 0}</h3>
+                <small>Unique Senders</small>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+      
+      document.getElementById('statsContent').innerHTML = html;
+      statsModal = new bootstrap.Modal(document.getElementById('statsModal'));
+      statsModal.show();
+    }
+
+    async function configDevice(deviceId) {
+      const res = await fetch('/api/devices');
+      const devices = await res.json();
+      const device = devices.find(d => d.id === deviceId);
+      
+      if (!device) return;
+      
+      document.getElementById('configDeviceId').value = deviceId;
+      document.getElementById('autoReply').checked = device.autoReply;
+      document.getElementById('replyPersonal').checked = device.replyPersonal;
+      document.getElementById('replyGroup').checked = device.replyGroup;
+      document.getElementById('typing').checked = device.typing;
+      document.getElementById('webhook').value = device.webhook;
+      document.getElementById('replyMessage').value = device.replyMessage;
+      
+      configModal = new bootstrap.Modal(document.getElementById('configModal'));
+      configModal.show();
+    }
+
+    document.getElementById('configForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      
+      const deviceId = document.getElementById('configDeviceId').value;
+      const config = {
+        autoReply: document.getElementById('autoReply').checked,
+        replyPersonal: document.getElementById('replyPersonal').checked,
+        replyGroup: document.getElementById('replyGroup').checked,
+        typing: document.getElementById('typing').checked,
+        webhook: document.getElementById('webhook').value,
+        replyMessage: document.getElementById('replyMessage').value
+      };
+      
+      await fetch(`/api/devices/${deviceId}/config`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(config)
+      });
+      
+      configModal.hide();
+      loadDevices();
+    });
+
+    async function deleteDevice(deviceId) {
+      if (!confirm('Delete this device?')) return;
+      
+      await fetch(`/api/devices/${deviceId}`, { method: 'DELETE' });
+      loadDevices();
+    }
+
+    async function logout() {
+      await fetch('/api/logout', { method: 'POST' });
+      window.location.href = '/';
+    }
+
+    checkAuth();
+    loadDevices();
+    setInterval(loadDevices, 10000);
+  </script>
+</body>
+</html>
